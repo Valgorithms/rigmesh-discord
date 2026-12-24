@@ -19,6 +19,10 @@ final class CommandCatalog
         'inventory' => CapabilityScope::Observe,
         'doctor' => CapabilityScope::Observe,
         'stop' => CapabilityScope::Lifecycle,
+        'pool' => CapabilityScope::Observe,
+        'vgpu-switch' => CapabilityScope::Control,
+        'update-check' => CapabilityScope::Observe,
+        'update-apply' => CapabilityScope::EnvManage,
     ];
 
     /**
@@ -56,6 +60,26 @@ final class CommandCatalog
                         'type' => 1,
                         'name' => 'stop',
                         'description' => 'Trigger graceful shutdown / emergency kill switch on this node.',
+                    ],
+                    [
+                        'type' => 1,
+                        'name' => 'pool',
+                        'description' => 'Show unified virtual GPU pool descriptor, active backend, and members.',
+                    ],
+                    [
+                        'type' => 1,
+                        'name' => 'vgpu-switch',
+                        'description' => 'Switch active virtual GPU backend at frame boundary without restarting app.',
+                    ],
+                    [
+                        'type' => 1,
+                        'name' => 'update-check',
+                        'description' => 'Check GitHub Releases for newer rigmesh component versions.',
+                    ],
+                    [
+                        'type' => 1,
+                        'name' => 'update-apply',
+                        'description' => 'Download, verify SHA-256, and apply GitHub Release updates.',
                     ],
                 ],
             ],
