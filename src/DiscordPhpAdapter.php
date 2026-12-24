@@ -37,9 +37,11 @@ final class DiscordPhpAdapter implements MessagePublisherInterface
 
         $discord->listenCommand(CommandCatalog::ROOT_COMMAND, function (Interaction $interaction): void {
             $userId = (string) ($interaction->member?->user?->id ?? $interaction->user?->id ?? '');
-            $subcommand = (string) ($interaction->data->options->first()?->name ?? 'status');
+            $extracted = self::extractSubcommandAndParams($interaction->data->options ?? []);
+            $subcommand = $extracted['subcommand'];
+            $params = $extracted['params'];
 
-            $this->router->dispatch($userId, $subcommand)->then(
+            $this->router->dispatch($userId, $subcommand, $params)->then(
                 static function (array $response) use ($interaction): void {
                     $json = json_encode($response, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) ?: '{}';
                     if (strlen($json) > 1900) {
@@ -75,5 +77,54 @@ final class DiscordPhpAdapter implements MessagePublisherInterface
             $this->discord->close(false);
             $this->discord = null;
         }
+    }
+
+    /**
+     * Extract the active subcommand name and typed option params from either array-shaped
+     * Discord API payloads or DiscordPHP Option object iterables.
+     *
+     * @param iterable<mixed> $options
+     * @return array{subcommand: string, params: array<string, mixed>}
+     */
+    public static function extractSubcommandAndParams(iterable $options): array
+    {
+        $subcommand = 'status';
+        $params = [];
+
+        foreach ($options as $option) {
+            $name = is_array($option)
+                ? (string) ($option['name'] ?? '')
+                : (is_object($option) ? (string) ($option->name ?? '') : '');
+            if ($name === '') {
+                continue;
+            }
+            $subcommand = $name;
+            $nested = is_array($option)
+                ? ($option['options'] ?? [])
+                : (is_object($option) ? ($option->options ?? []) : []);
+
+            if (is_iterable($nested)) {
+                foreach ($nested as $child) {
+                    $paramName = is_array($child)
+                        ? (string) ($child['name'] ?? '')
+                        : (is_object($child) ? (string) ($child->name ?? '') : '');
+                    if ($paramName === '') {
+                        continue;
+                    }
+                    $value = is_array($child)
+                        ? ($child['value'] ?? null)
+                        : (is_object($child) ? ($child->value ?? null) : null);
+                    if ($value !== null) {
+                        $params[$paramName] = $value;
+                    }
+                }
+            }
+            break;
+        }
+
+        return [
+            'subcommand' => $subcommand,
+            'params' => $params,
+        ];
     }
 }

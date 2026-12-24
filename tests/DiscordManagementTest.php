@@ -85,11 +85,48 @@ final class DiscordManagementTest extends TestCase
         self::assertSame([0], $schema[0]['integration_types']);
         self::assertSame([0, 1], $schema[0]['contexts']);
         $names = array_column($schema[0]['options'], 'name');
-        self::assertSame(['status', 'inventory', 'doctor', 'stop', 'pool', 'vgpu-switch', 'update-check', 'update-apply'], $names);
+        self::assertSame([
+            'status',
+            'inventory',
+            'doctor',
+            'policy',
+            'stop',
+            'pool',
+            'vgpu-switch',
+            'update-check',
+            'update-apply',
+            'invite-create',
+            'invite-list',
+            'guest-kick',
+            'stream-status',
+            'stream-control',
+            'input-lease',
+            'panic-kill',
+        ], $names);
+        self::assertSame(CapabilityScope::Observe, CommandCatalog::scopeForSubcommand('policy'));
         self::assertSame(CapabilityScope::Observe, CommandCatalog::scopeForSubcommand('pool'));
         self::assertSame(CapabilityScope::Control, CommandCatalog::scopeForSubcommand('vgpu-switch'));
         self::assertSame(CapabilityScope::Observe, CommandCatalog::scopeForSubcommand('update-check'));
         self::assertSame(CapabilityScope::EnvManage, CommandCatalog::scopeForSubcommand('update-apply'));
+        self::assertSame(CapabilityScope::Control, CommandCatalog::scopeForSubcommand('invite-create'));
+        self::assertSame(CapabilityScope::Observe, CommandCatalog::scopeForSubcommand('invite-list'));
+        self::assertSame(CapabilityScope::Lifecycle, CommandCatalog::scopeForSubcommand('guest-kick'));
+        self::assertSame(CapabilityScope::Observe, CommandCatalog::scopeForSubcommand('stream-status'));
+        self::assertSame(CapabilityScope::Control, CommandCatalog::scopeForSubcommand('stream-control'));
+        self::assertSame(CapabilityScope::Control, CommandCatalog::scopeForSubcommand('input-lease'));
+        self::assertSame(CapabilityScope::Lifecycle, CommandCatalog::scopeForSubcommand('panic-kill'));
+        self::assertTrue(CommandCatalog::isSensitiveSubcommand('invite-create'));
+        self::assertFalse(CommandCatalog::isSensitiveSubcommand('status'));
+
+        $byName = [];
+        foreach ($schema[0]['options'] as $opt) {
+            $byName[$opt['name']] = $opt;
+        }
+        self::assertSame(['scopes', 'apps', 'ttl_seconds', 'wan', 'max_bitrate_kbps'], array_column($byName['invite-create']['options'], 'name'));
+        self::assertSame(['session_id', 'all'], array_column($byName['guest-kick']['options'], 'name'));
+        self::assertSame(['action', 'session_id', 'application_id', 'profile', 'peer_id'], array_column($byName['stream-control']['options'], 'name'));
+        self::assertSame(['action', 'target_peer_id'], array_column($byName['input-lease']['options'], 'name'));
+        self::assertArrayNotHasKey('options', $byName['panic-kill']);
     }
 
     public function testCommandRouterEnforcesAuthorizationSanitizesOutputAndHandlesFailures(): void
@@ -200,5 +237,126 @@ final class DiscordManagementTest extends TestCase
         });
         self::assertTrue($ap['ok']);
         self::assertTrue($ap['data']['applied']);
+    }
+
+    public function testWanStreamHidAndPanicKillControlPlaneAuthorizationAndOptionExtraction(): void
+    {
+        $fromArray = \Valgorithms\Rigmesh\Discord\DiscordPhpAdapter::extractSubcommandAndParams([
+            [
+                'name' => 'invite-create',
+                'options' => [
+                    ['name' => 'ttl_seconds', 'value' => 1800],
+                    ['name' => 'wan', 'value' => true],
+                    ['name' => 'scopes', 'value' => 'stream_view,input_gamepad'],
+                ],
+            ],
+        ]);
+        self::assertSame('invite-create', $fromArray['subcommand']);
+        self::assertSame(['ttl_seconds' => 1800, 'wan' => true, 'scopes' => 'stream_view,input_gamepad'], $fromArray['params']);
+
+        $objSub = new \stdClass();
+        $objSub->name = 'stream-control';
+        $optAction = new \stdClass();
+        $optAction->name = 'action';
+        $optAction->value = 'request_idr';
+        $optSession = new \stdClass();
+        $optSession->name = 'session_id';
+        $optSession->value = 'strm_1234';
+        $objSub->options = [$optAction, $optSession];
+
+        $fromObj = \Valgorithms\Rigmesh\Discord\DiscordPhpAdapter::extractSubcommandAndParams([$objSub]);
+        self::assertSame('stream-control', $fromObj['subcommand']);
+        self::assertSame(['action' => 'request_idr', 'session_id' => 'strm_1234'], $fromObj['params']);
+
+        // Observe-only owner cannot invoke Control or Lifecycle commands
+        $observeGate = new AuthorizationGate(['owner-1'], [CapabilityScope::Observe]);
+        $observeRouter = new CommandRouter($observeGate);
+        foreach (['invite-create', 'stream-control', 'input-lease', 'guest-kick', 'panic-kill'] as $restricted) {
+            $res = null;
+            $observeRouter->dispatch('owner-1', $restricted)->then(static function (array $r) use (&$res): void {
+                $res = $r;
+            });
+            self::assertFalse($res['ok']);
+            self::assertStringContainsString('Unauthorized', $res['error']);
+        }
+
+        // Stranger rejected even for Observe commands
+        $strangerRes = null;
+        $observeRouter->dispatch('stranger', 'policy')->then(static function (array $r) use (&$strangerRes): void {
+            $strangerRes = $r;
+        });
+        self::assertFalse($strangerRes['ok']);
+
+        // Full authorized owner dispatches all 8 new commands with params intact and privacy redacted
+        $fullGate = new AuthorizationGate(
+            ['owner-1'],
+            [CapabilityScope::Observe, CapabilityScope::Control, CapabilityScope::Lifecycle],
+        );
+        $router = new CommandRouter($fullGate);
+        $capturedParams = [];
+        $router->registerHandler('node.policy', static fn (ControlAction $a): PromiseInterface => resolve(['wan_enabled' => true]));
+        $router->registerHandler('node.invite-create', static function (ControlAction $a) use (&$capturedParams): PromiseInterface {
+            $capturedParams['invite-create'] = $a->params;
+
+            return resolve([
+                'invite_code' => 'ABCD-1234-EF56-7890',
+                'bot_token' => 'should-redact',
+                'ip' => '203.0.113.42',
+                'ephemeral_only' => true,
+            ]);
+        });
+        $router->registerHandler('node.invite-list', static fn (ControlAction $a): PromiseInterface => resolve(['guests' => []]));
+        $router->registerHandler('node.guest-kick', static function (ControlAction $a) use (&$capturedParams): PromiseInterface {
+            $capturedParams['guest-kick'] = $a->params;
+
+            return resolve(['kicked' => true]);
+        });
+        $router->registerHandler('node.stream-status', static fn (ControlAction $a): PromiseInterface => resolve(['active_sessions' => 1]));
+        $router->registerHandler('node.stream-control', static function (ControlAction $a) use (&$capturedParams): PromiseInterface {
+            $capturedParams['stream-control'] = $a->params;
+
+            return resolve(['action' => $a->params['action'] ?? '']);
+        });
+        $router->registerHandler('node.input-lease', static function (ControlAction $a) use (&$capturedParams): PromiseInterface {
+            $capturedParams['input-lease'] = $a->params;
+
+            return resolve(['action' => $a->params['action'] ?? '']);
+        });
+        $router->registerHandler('node.panic-kill', static fn (ControlAction $a): PromiseInterface => resolve([
+            'emergency_stopped' => true,
+            'released_inputs' => 2,
+            'closed_streams' => 1,
+            'kicked_guests' => 1,
+        ]));
+
+        $inv = null;
+        $router->dispatch('owner-1', 'invite-create', $fromArray['params'])->then(static function (array $r) use (&$inv): void {
+            $inv = $r;
+        });
+        self::assertTrue($inv['ok']);
+        self::assertSame('ABCD-1234-EF56-7890', $inv['data']['invite_code']);
+        self::assertSame('[REDACTED]', $inv['data']['bot_token']);
+        self::assertSame('[REDACTED]', $inv['data']['ip']);
+        self::assertSame($fromArray['params'], $capturedParams['invite-create']);
+
+        $calls = [
+            ['policy', []],
+            ['invite-list', []],
+            ['guest-kick', ['session_id' => 'guest_1', 'all' => false]],
+            ['stream-status', []],
+            ['stream-control', $fromObj['params']],
+            ['input-lease', ['action' => 'focus', 'target_peer_id' => 'peer_abc']],
+            ['panic-kill', []],
+        ];
+        foreach ($calls as [$cmd, $params]) {
+            $out = null;
+            $router->dispatch('owner-1', $cmd, $params)->then(static function (array $r) use (&$out): void {
+                $out = $r;
+            });
+            self::assertTrue($out['ok'], "Expected {$cmd} to succeed");
+        }
+        self::assertSame(['session_id' => 'guest_1', 'all' => false], $capturedParams['guest-kick']);
+        self::assertSame($fromObj['params'], $capturedParams['stream-control']);
+        self::assertSame(['action' => 'focus', 'target_peer_id' => 'peer_abc'], $capturedParams['input-lease']);
     }
 }
