@@ -85,7 +85,11 @@ final class DiscordManagementTest extends TestCase
         self::assertSame([0], $schema[0]['integration_types']);
         self::assertSame([0, 1], $schema[0]['contexts']);
         $names = array_column($schema[0]['options'], 'name');
-        self::assertSame(['status', 'inventory', 'doctor', 'stop'], $names);
+        self::assertSame(['status', 'inventory', 'doctor', 'stop', 'pool', 'vgpu-switch', 'update-check', 'update-apply'], $names);
+        self::assertSame(CapabilityScope::Observe, CommandCatalog::scopeForSubcommand('pool'));
+        self::assertSame(CapabilityScope::Control, CommandCatalog::scopeForSubcommand('vgpu-switch'));
+        self::assertSame(CapabilityScope::Observe, CommandCatalog::scopeForSubcommand('update-check'));
+        self::assertSame(CapabilityScope::EnvManage, CommandCatalog::scopeForSubcommand('update-apply'));
     }
 
     public function testCommandRouterEnforcesAuthorizationSanitizesOutputAndHandlesFailures(): void
@@ -100,6 +104,13 @@ final class DiscordManagementTest extends TestCase
             'hostname' => 'PrivatePC',
             'devices' => [['id' => 'NPU.0', 'kind' => 'npu']],
         ]));
+        $router->registerHandler('node.pool', static fn (ControlAction $a): PromiseInterface => resolve([
+            'pool_id' => 'pool-main',
+            'active_backend_key' => 'local:dgpu.0',
+        ]));
+        $router->registerHandler('node.update-check', static fn (ControlAction $a): PromiseInterface => resolve([
+            'updates_available' => 0,
+        ]));
 
         $router->registerHandler('node.status', static fn (ControlAction $a): PromiseInterface => reject(
             new RuntimeException('Failed connecting to 10.0.0.8')
@@ -113,7 +124,7 @@ final class DiscordManagementTest extends TestCase
         self::assertFalse($unauth['ok']);
         self::assertStringContainsString('Unauthorized', $unauth['error']);
 
-        // 2. Owner lacking Lifecycle scope cannot call stop
+        // 2. Owner lacking Lifecycle / Control / EnvManage scopes cannot call privileged commands
         $noScope = null;
         $router->dispatch('owner-1', 'stop')->then(static function (array $r) use (&$noScope): void {
             $noScope = $r;
@@ -121,13 +132,41 @@ final class DiscordManagementTest extends TestCase
         self::assertFalse($noScope['ok']);
         self::assertStringContainsString('lifecycle', $noScope['error']);
 
-        // 3. Authorized observe call succeeds and sanitizes output
+        $noControl = null;
+        $router->dispatch('owner-1', 'vgpu-switch')->then(static function (array $r) use (&$noControl): void {
+            $noControl = $r;
+        });
+        self::assertFalse($noControl['ok']);
+        self::assertStringContainsString('control', $noControl['error']);
+
+        $noEnv = null;
+        $router->dispatch('owner-1', 'update-apply')->then(static function (array $r) use (&$noEnv): void {
+            $noEnv = $r;
+        });
+        self::assertFalse($noEnv['ok']);
+        self::assertStringContainsString('env_manage', $noEnv['error']);
+
+        // 3. Authorized observe calls succeed and sanitize output
         $ok = null;
         $router->dispatch('owner-1', 'inventory')->then(static function (array $r) use (&$ok): void {
             $ok = $r;
         });
         self::assertTrue($ok['ok']);
         self::assertSame('[REDACTED]', $ok['data']['hostname']);
+
+        $poolRes = null;
+        $router->dispatch('owner-1', 'pool')->then(static function (array $r) use (&$poolRes): void {
+            $poolRes = $r;
+        });
+        self::assertTrue($poolRes['ok']);
+        self::assertSame('pool-main', $poolRes['data']['pool_id']);
+
+        $updRes = null;
+        $router->dispatch('owner-1', 'update-check')->then(static function (array $r) use (&$updRes): void {
+            $updRes = $r;
+        });
+        self::assertTrue($updRes['ok']);
+        self::assertSame(0, $updRes['data']['updates_available']);
 
         // 4. Rejected handler returns sanitized error cleanly
         $failed = null;
@@ -136,5 +175,30 @@ final class DiscordManagementTest extends TestCase
         });
         self::assertFalse($failed['ok']);
         self::assertStringNotContainsString('10.0.0.8', $failed['error']);
+    }
+
+    public function testPrivilegedSubcommandsDispatchWhenScopesEnabled(): void
+    {
+        $gate = new AuthorizationGate(
+            ownerUserIds: ['owner-1'],
+            enabledScopes: [CapabilityScope::Observe, CapabilityScope::Control, CapabilityScope::Lifecycle, CapabilityScope::EnvManage],
+        );
+        $router = new CommandRouter($gate);
+        $router->registerHandler('node.vgpu-switch', static fn (ControlAction $a): PromiseInterface => resolve(['switched' => true]));
+        $router->registerHandler('node.update-apply', static fn (ControlAction $a): PromiseInterface => resolve(['applied' => true]));
+
+        $sw = null;
+        $router->dispatch('owner-1', 'vgpu-switch')->then(static function (array $r) use (&$sw): void {
+            $sw = $r;
+        });
+        self::assertTrue($sw['ok']);
+        self::assertTrue($sw['data']['switched']);
+
+        $ap = null;
+        $router->dispatch('owner-1', 'update-apply')->then(static function (array $r) use (&$ap): void {
+            $ap = $r;
+        });
+        self::assertTrue($ap['ok']);
+        self::assertTrue($ap['data']['applied']);
     }
 }
