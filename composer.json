@@ -1,0 +1,42 @@
+{
+    "name": "valgorithms/rigmesh-discord",
+    "description": "DiscordPHP remote logging and OS-agnostic management plane for rigmesh.",
+    "type": "library",
+    "license": "MIT",
+    "repositories": [
+        {
+            "type": "vcs",
+            "url": "https://github.com/Valgorithms/rigmesh-protocol.git"
+        }
+    ],
+    "require": {
+        "php": "^8.6",
+        "monolog/monolog": "^3.0",
+        "psr/log": "^3.0",
+        "react/event-loop": "^1.5",
+        "react/promise": "^3.2",
+        "team-reflex/discord-php": "^10.0 || dev-master",
+        "valgorithms/rigmesh-protocol": "dev-master"
+    },
+    "require-dev": {
+        "phpunit/phpunit": "^12.0 || ^11.5"
+    },
+    "autoload": {
+        "psr-4": {
+            "Valgorithms\\Rigmesh\\Discord\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Valgorithms\\Rigmesh\\Discord\\Tests\\": "tests/"
+        }
+    },
+    "scripts": {
+        "test": "phpunit"
+    },
+    "config": {
+        "sort-packages": true
+    },
+    "minimum-stability": "dev",
+    "prefer-stable": true
+}
