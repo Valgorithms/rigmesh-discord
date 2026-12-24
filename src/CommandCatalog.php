@@ -33,6 +33,29 @@ final class CommandCatalog
         'panic-kill' => CapabilityScope::Lifecycle,
     ];
 
+    /** @var array<string, CapabilityScope> */
+    public const array BSM_SUBCOMMAND_SCOPES = [
+        'bsm-status' => CapabilityScope::Observe,
+        'bsm-wake' => CapabilityScope::Lifecycle,
+        'bsm-placement' => CapabilityScope::Observe,
+        'storage-sync' => CapabilityScope::Control,
+    ];
+
+    /** @var list<string> */
+    public const array STORAGE_SYNC_TARGETS = [
+        'records',
+        'front_door',
+        'savestream',
+        'builds',
+    ];
+
+    /** @var list<string> */
+    public const array STORAGE_SYNC_MODES = [
+        'plan',
+        'push',
+        'pull',
+    ];
+
     /** @var list<string> */
     public const array EPHEMERAL_SENSITIVE_SUBCOMMANDS = [
         'invite-create',
@@ -43,17 +66,9 @@ final class CommandCatalog
      *
      * @return list<array<string, mixed>>
      */
-    public static function desiredSchema(): array
+    public static function desiredSchema(bool $includeBsmOperatorCommands = false): array
     {
-        return [
-            [
-                'name' => self::ROOT_COMMAND,
-                'type' => 1,
-                'description' => 'Inspect and manage rigmesh nodes.',
-                'default_member_permissions' => '0',
-                'integration_types' => [0],
-                'contexts' => [0, 1],
-                'options' => [
+        $options = [
                     [
                         'type' => 1,
                         'name' => 'status',
@@ -236,6 +251,81 @@ final class CommandCatalog
                         'name' => 'panic-kill',
                         'description' => 'Emergency stop: release all HID inputs, close streams, and kick all guests.',
                     ],
+        ];
+
+        if ($includeBsmOperatorCommands) {
+            $options = array_merge($options, self::bsmOperatorOptions());
+        }
+
+        return [
+            [
+                'name' => self::ROOT_COMMAND,
+                'type' => 1,
+                'description' => 'Inspect and manage rigmesh nodes.',
+                'default_member_permissions' => '0',
+                'integration_types' => [0],
+                'contexts' => [0, 1],
+                'options' => $options,
+            ],
+        ];
+    }
+
+    /**
+     * Opt-in Discord application subcommands for game-mesh (BSM) operator control.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public static function bsmOperatorOptions(): array
+    {
+        return [
+            [
+                'type' => 1,
+                'name' => 'bsm-status',
+                'description' => 'Show sanitized game-mesh region list and host headroom.',
+            ],
+            [
+                'type' => 1,
+                'name' => 'bsm-wake',
+                'description' => 'Wake a sleeping game-mesh region by validated region_id.',
+                'options' => [
+                    [
+                        'type' => 3,
+                        'name' => 'region_id',
+                        'description' => 'Region ID matching [A-Za-z0-9._-]{1,64}.',
+                        'required' => true,
+                    ],
+                ],
+            ],
+            [
+                'type' => 1,
+                'name' => 'bsm-placement',
+                'description' => 'Show advisory placement proposals (operator approval required).',
+            ],
+            [
+                'type' => 1,
+                'name' => 'storage-sync',
+                'description' => 'Run an allowlisted storage sync action for a game-mesh dataset.',
+                'options' => [
+                    [
+                        'type' => 3,
+                        'name' => 'dataset',
+                        'description' => 'Allowlisted dataset to sync.',
+                        'required' => true,
+                        'choices' => array_map(
+                            static fn (string $target): array => ['name' => $target, 'value' => $target],
+                            self::STORAGE_SYNC_TARGETS,
+                        ),
+                    ],
+                    [
+                        'type' => 3,
+                        'name' => 'mode',
+                        'description' => 'Allowlisted sync mode.',
+                        'required' => true,
+                        'choices' => array_map(
+                            static fn (string $mode): array => ['name' => $mode, 'value' => $mode],
+                            self::STORAGE_SYNC_MODES,
+                        ),
+                    ],
                 ],
             ],
         ];
@@ -243,7 +333,9 @@ final class CommandCatalog
 
     public static function scopeForSubcommand(string $subcommand): ?CapabilityScope
     {
-        return self::SUBCOMMAND_SCOPES[$subcommand] ?? null;
+        return self::SUBCOMMAND_SCOPES[$subcommand]
+            ?? self::BSM_SUBCOMMAND_SCOPES[$subcommand]
+            ?? null;
     }
 
     public static function isSensitiveSubcommand(string $subcommand): bool
