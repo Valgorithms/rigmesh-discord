@@ -102,6 +102,10 @@ final class DiscordManagementTest extends TestCase
             'stream-control',
             'input-lease',
             'panic-kill',
+            'audio-status',
+            'audio-mute',
+            'audio-scene',
+            'audio-panic-mute',
         ], $names);
         self::assertSame(CapabilityScope::Observe, CommandCatalog::scopeForSubcommand('policy'));
         self::assertSame(CapabilityScope::Observe, CommandCatalog::scopeForSubcommand('pool'));
