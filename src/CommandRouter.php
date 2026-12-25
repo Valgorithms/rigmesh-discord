@@ -65,6 +65,45 @@ final class CommandRouter
     }
 
     /**
+     * Opt-in registration helper for Stream Avatar operator commands.
+     * Any omitted/null handler leaves its subcommand disabled.
+     *
+     * @param (callable(ControlAction): PromiseInterface<array<string, mixed>>)|null $statusHandler
+     * @param (callable(ControlAction): PromiseInterface<array<string, mixed>>)|null $diagnoseHandler
+     * @param (callable(ControlAction): PromiseInterface<array<string, mixed>>)|null $chipHandler
+     * @param (callable(ControlAction): PromiseInterface<array<string, mixed>>)|null $moveHandler
+     * @param (callable(ControlAction): PromiseInterface<array<string, mixed>>)|null $presetHandler
+     * @param (callable(ControlAction): PromiseInterface<array<string, mixed>>)|null $stopHandler
+     */
+    public function registerAvatarBridge(
+        ?callable $statusHandler = null,
+        ?callable $diagnoseHandler = null,
+        ?callable $chipHandler = null,
+        ?callable $moveHandler = null,
+        ?callable $presetHandler = null,
+        ?callable $stopHandler = null,
+    ): void {
+        if ($statusHandler !== null) {
+            $this->registerHandler('node.avatar-status', $statusHandler);
+        }
+        if ($diagnoseHandler !== null) {
+            $this->registerHandler('node.avatar-diagnose', $diagnoseHandler);
+        }
+        if ($chipHandler !== null) {
+            $this->registerHandler('node.avatar-chip', $chipHandler);
+        }
+        if ($moveHandler !== null) {
+            $this->registerHandler('node.avatar-move', $moveHandler);
+        }
+        if ($presetHandler !== null) {
+            $this->registerHandler('node.avatar-preset', $presetHandler);
+        }
+        if ($stopHandler !== null) {
+            $this->registerHandler('node.avatar-stop', $stopHandler);
+        }
+    }
+
+    /**
      * @param array<string, mixed> $params
      * @return PromiseInterface<array<string, mixed>>
      */
@@ -94,9 +133,20 @@ final class CommandRouter
         }
 
         $isBsmCommand = array_key_exists($subcommand, CommandCatalog::BSM_SUBCOMMAND_SCOPES);
+        $isAvatarCommand = array_key_exists($subcommand, CommandCatalog::AVATAR_SUBCOMMAND_SCOPES);
         $effectiveParams = $params;
         if ($isBsmCommand) {
             $validation = self::validateBsmParams($subcommand, $params);
+            if ($validation['error'] !== null) {
+                return resolve([
+                    'ok' => false,
+                    'action' => $actionName,
+                    'error' => $validation['error'],
+                ]);
+            }
+            $effectiveParams = $validation['params'];
+        } elseif ($isAvatarCommand) {
+            $validation = self::validateAvatarParams($subcommand, $params);
             if ($validation['error'] !== null) {
                 return resolve([
                     'ok' => false,
@@ -136,6 +186,74 @@ final class CommandRouter
                 'error' => PrivacySanitizer::sanitizeString($e->getMessage()),
             ]);
         }
+    }
+
+    /**
+     * Strictly validate and normalize params for opt-in Stream Avatar operator subcommands.
+     *
+     * @param array<string, mixed> $params
+     * @return array{params: array<string, mixed>, error: ?string}
+     */
+    private static function validateAvatarParams(string $subcommand, array $params): array
+    {
+        return match ($subcommand) {
+            'avatar-status', 'avatar-diagnose', 'avatar-chip', 'avatar-stop' => $params === []
+                ? ['params' => [], 'error' => null]
+                : ['params' => [], 'error' => "Unexpected parameters for '{$subcommand}'."],
+
+            'avatar-move' => self::validateAvatarMoveParams($params),
+
+            'avatar-preset' => self::validateAvatarPresetParams($params),
+
+            default => ['params' => [], 'error' => "Unsupported avatar command: {$subcommand}"],
+        };
+    }
+
+    /**
+     * @param array<string, mixed> $params
+     * @return array{params: array<string, mixed>, error: ?string}
+     */
+    private static function validateAvatarMoveParams(array $params): array
+    {
+        foreach (array_keys($params) as $key) {
+            if ($key !== 'command' && $key !== 'mode') {
+                return ['params' => [], 'error' => "avatar-move accepts only 'command' and optional 'mode' parameters."];
+            }
+        }
+
+        $command = $params['command'] ?? null;
+        if (!is_string($command) || trim($command) === '' || strlen($command) > 5000) {
+            return ['params' => [], 'error' => "Invalid command: must be a non-empty string up to 5000 bytes."];
+        }
+
+        $validated = ['command' => $command];
+        if (array_key_exists('mode', $params)) {
+            $mode = $params['mode'];
+            if (!is_string($mode) || !in_array($mode, CommandCatalog::AVATAR_MOVE_MODES, true)) {
+                return ['params' => [], 'error' => 'Invalid mode: must be one of once, toggle, hold.'];
+            }
+            $validated['mode'] = $mode;
+        }
+
+        return ['params' => $validated, 'error' => null];
+    }
+
+    /**
+     * @param array<string, mixed> $params
+     * @return array{params: array<string, mixed>, error: ?string}
+     */
+    private static function validateAvatarPresetParams(array $params): array
+    {
+        if (array_keys($params) !== ['preset']) {
+            return ['params' => [], 'error' => "avatar-preset accepts only the required 'preset' parameter."];
+        }
+
+        $preset = $params['preset'];
+        if (!is_string($preset) || trim($preset) === '' || strlen($preset) > 128) {
+            return ['params' => [], 'error' => 'Invalid preset: must be a non-empty string up to 128 bytes.'];
+        }
+
+        return ['params' => ['preset' => $preset], 'error' => null];
     }
 
     /**

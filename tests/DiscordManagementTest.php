@@ -363,4 +363,216 @@ final class DiscordManagementTest extends TestCase
         self::assertSame($fromObj['params'], $capturedParams['stream-control']);
         self::assertSame(['action' => 'focus', 'target_peer_id' => 'peer_abc'], $capturedParams['input-lease']);
     }
+
+    public function testAvatarOperatorCommandsSchemaScopesValidationSanitizationAndPublisher(): void
+    {
+        // 1. Default schema stays untouched (no avatar-* subcommands, single root command)
+        $defaultSchema = CommandCatalog::desiredSchema();
+        self::assertCount(1, $defaultSchema);
+        $defaultNames = array_column($defaultSchema[0]['options'], 'name');
+        foreach (array_keys(CommandCatalog::AVATAR_SUBCOMMAND_SCOPES) as $sub) {
+            self::assertNotContains($sub, $defaultNames);
+        }
+
+        // 2. Opt-in schema exports avatar-* under rigmesh-avatar within Discord's 25-option cap
+        $avatarSchema = CommandCatalog::desiredSchema(false, true);
+        self::assertCount(2, $avatarSchema);
+        self::assertSame(CommandCatalog::ROOT_COMMAND, $avatarSchema[0]['name']);
+        self::assertCount(20, $avatarSchema[0]['options']);
+        self::assertSame(CommandCatalog::AVATAR_ROOT_COMMAND, $avatarSchema[1]['name']);
+        $avatarNames = array_column($avatarSchema[1]['options'], 'name');
+        self::assertSame([
+            'avatar-status',
+            'avatar-diagnose',
+            'avatar-chip',
+            'avatar-move',
+            'avatar-preset',
+            'avatar-stop',
+        ], $avatarNames);
+
+        $fullSchema = CommandCatalog::desiredSchema(true, true);
+        self::assertCount(2, $fullSchema);
+        self::assertLessThanOrEqual(25, count($fullSchema[0]['options']));
+        self::assertLessThanOrEqual(25, count($fullSchema[1]['options']));
+
+        self::assertSame(CapabilityScope::Observe, CommandCatalog::scopeForSubcommand('avatar-status'));
+        self::assertSame(CapabilityScope::Observe, CommandCatalog::scopeForSubcommand('avatar-diagnose'));
+        self::assertSame(CapabilityScope::Observe, CommandCatalog::scopeForSubcommand('avatar-chip'));
+        self::assertSame(CapabilityScope::Control, CommandCatalog::scopeForSubcommand('avatar-move'));
+        self::assertSame(CapabilityScope::Control, CommandCatalog::scopeForSubcommand('avatar-preset'));
+        self::assertSame(CapabilityScope::Control, CommandCatalog::scopeForSubcommand('avatar-stop'));
+
+        $avatarOpts = [];
+        foreach ($avatarSchema[1]['options'] as $opt) {
+            $avatarOpts[$opt['name']] = $opt;
+        }
+        self::assertSame(['command', 'mode'], array_column($avatarOpts['avatar-move']['options'], 'name'));
+        self::assertTrue($avatarOpts['avatar-move']['options'][0]['required']);
+        self::assertFalse($avatarOpts['avatar-move']['options'][1]['required']);
+        self::assertSame(['once', 'toggle', 'hold'], array_column($avatarOpts['avatar-move']['options'][1]['choices'], 'value'));
+        self::assertSame(['preset'], array_column($avatarOpts['avatar-preset']['options'], 'name'));
+        self::assertTrue($avatarOpts['avatar-preset']['options'][0]['required']);
+        self::assertArrayNotHasKey('options', $avatarOpts['avatar-status']);
+        self::assertArrayNotHasKey('options', $avatarOpts['avatar-stop']);
+
+        // 3. Observe-only owner can read but cannot move/preset/stop; stranger rejected for all
+        $fakeIp = implode('.', ['203', '0', '113', '88']);
+        $observeGate = new AuthorizationGate(['owner-1'], [CapabilityScope::Observe]);
+        $observeRouter = new CommandRouter($observeGate);
+        $invoked = [];
+        $observeRouter->registerAvatarBridge(
+            statusHandler: static function (ControlAction $a) use (&$invoked, $fakeIp): PromiseInterface {
+                $invoked[] = $a->action;
+
+                return resolve(['running' => true, 'ip' => $fakeIp, 'token' => 'secret-tok']);
+            },
+            diagnoseHandler: static function (ControlAction $a) use (&$invoked): PromiseInterface {
+                $invoked[] = $a->action;
+
+                return resolve(['issues' => []]);
+            },
+            chipHandler: static function (ControlAction $a) use (&$invoked): PromiseInterface {
+                $invoked[] = $a->action;
+
+                return resolve(['chip' => 'ok 60fps']);
+            },
+            moveHandler: static function (ControlAction $a) use (&$invoked): PromiseInterface {
+                $invoked[] = $a->action;
+
+                return resolve(['moved' => true]);
+            },
+            presetHandler: static function (ControlAction $a) use (&$invoked): PromiseInterface {
+                $invoked[] = $a->action;
+
+                return resolve(['preset' => $a->params['preset'] ?? '']);
+            },
+            stopHandler: static function (ControlAction $a) use (&$invoked): PromiseInterface {
+                $invoked[] = $a->action;
+
+                return resolve(['stopped' => true]);
+            },
+        );
+
+        foreach (array_keys(CommandCatalog::AVATAR_SUBCOMMAND_SCOPES) as $cmd) {
+            $denied = null;
+            $observeRouter->dispatch('stranger', $cmd)->then(static function (array $r) use (&$denied): void {
+                $denied = $r;
+            });
+            self::assertFalse($denied['ok']);
+            self::assertStringContainsString('Unauthorized', $denied['error']);
+        }
+
+        foreach ([
+            ['avatar-move', ['command' => 'wave']],
+            ['avatar-preset', ['preset' => 'desk']],
+            ['avatar-stop', []],
+        ] as [$cmd, $params]) {
+            $denied = null;
+            $observeRouter->dispatch('owner-1', $cmd, $params)->then(static function (array $r) use (&$denied): void {
+                $denied = $r;
+            });
+            self::assertFalse($denied['ok']);
+            self::assertStringContainsString('control', $denied['error']);
+        }
+
+        $statusRes = null;
+        $observeRouter->dispatch('owner-1', 'avatar-status')->then(static function (array $r) use (&$statusRes): void {
+            $statusRes = $r;
+        });
+        self::assertTrue($statusRes['ok']);
+        self::assertSame('[REDACTED]', $statusRes['data']['ip']);
+        self::assertSame('[REDACTED]', $statusRes['data']['token']);
+
+        $diagRes = null;
+        $observeRouter->dispatch('owner-1', 'avatar-diagnose')->then(static function (array $r) use (&$diagRes): void {
+            $diagRes = $r;
+        });
+        self::assertTrue($diagRes['ok']);
+
+        $chipRes = null;
+        $observeRouter->dispatch('owner-1', 'avatar-chip')->then(static function (array $r) use (&$chipRes): void {
+            $chipRes = $r;
+        });
+        self::assertTrue($chipRes['ok']);
+        self::assertSame(['node.avatar-status', 'node.avatar-diagnose', 'node.avatar-chip'], $invoked);
+
+        // 4. Control-enabled owner validates params, dispatches all 6, scrubs errors, and logs via MessagePublisherInterface
+        $published = [];
+        $publisher = new class ($published) implements MessagePublisherInterface {
+            /** @param list<array{channel: string, content: string}> $published */
+            public function __construct(private array &$published)
+            {
+            }
+
+            public function publish(string $channelId, string $content): PromiseInterface
+            {
+                $this->published[] = ['channel' => $channelId, 'content' => $content];
+
+                return resolve(null);
+            }
+        };
+        $sink = new DiscordLogSink($publisher, 'avatar-chan', Level::Info);
+        $logger = new Logger('rigmesh-avatar');
+        $logger->pushHandler($sink);
+
+        $controlGate = new AuthorizationGate(['owner-1'], [CapabilityScope::Observe, CapabilityScope::Control]);
+        $controlRouter = new CommandRouter($controlGate);
+        $seen = [];
+        $controlRouter->registerAvatarBridge(
+            moveHandler: static function (ControlAction $a) use (&$seen, $fakeIp): PromiseInterface {
+                $seen['move'] = $a->params;
+
+                return resolve(['ok' => true, 'command' => $a->params['command'], 'ip' => $fakeIp]);
+            },
+            presetHandler: static function (ControlAction $a) use (&$seen): PromiseInterface {
+                $seen['preset'] = $a->params;
+
+                return resolve(['ok' => true, 'preset' => $a->params['preset']]);
+            },
+            stopHandler: static fn (ControlAction $a): PromiseInterface => resolve(['ok' => true, 'stopped' => true]),
+        );
+
+        foreach ([
+            ['avatar-move', []],
+            ['avatar-move', ['command' => '']],
+            ['avatar-move', ['command' => 'wave', 'mode' => 'invalid']],
+            ['avatar-move', ['command' => 'wave', 'extra' => 1]],
+            ['avatar-preset', []],
+            ['avatar-preset', ['preset' => '']],
+            ['avatar-preset', ['preset' => 'desk', 'extra' => true]],
+            ['avatar-stop', ['extra' => true]],
+        ] as [$cmd, $badParams]) {
+            $bad = null;
+            $controlRouter->dispatch('owner-1', $cmd, $badParams)->then(static function (array $r) use (&$bad): void {
+                $bad = $r;
+            });
+            self::assertFalse($bad['ok'], "Expected validation failure for {$cmd}");
+        }
+
+        $moveRes = null;
+        $controlRouter->dispatch('owner-1', 'avatar-move', ['command' => 'pose t_pose for 3', 'mode' => 'once'])->then(static function (array $r) use (&$moveRes): void {
+            $moveRes = $r;
+        });
+        self::assertTrue($moveRes['ok']);
+        self::assertSame('[REDACTED]', $moveRes['data']['ip']);
+        self::assertSame(['command' => 'pose t_pose for 3', 'mode' => 'once'], $seen['move']);
+
+        $presetRes = null;
+        $controlRouter->dispatch('owner-1', 'avatar-preset', ['preset' => 'desk'])->then(static function (array $r) use (&$presetRes): void {
+            $presetRes = $r;
+        });
+        self::assertTrue($presetRes['ok']);
+        self::assertSame(['preset' => 'desk'], $seen['preset']);
+
+        $stopRes = null;
+        $controlRouter->dispatch('owner-1', 'avatar-stop')->then(static function (array $r) use (&$stopRes): void {
+            $stopRes = $r;
+        });
+        self::assertTrue($stopRes['ok']);
+        self::assertTrue($stopRes['data']['stopped']);
+
+        $logger->info('Dispatched avatar-move', $moveRes['data']);
+        self::assertCount(1, $published);
+        self::assertStringNotContainsString($fakeIp, $published[0]['content']);
+    }
 }

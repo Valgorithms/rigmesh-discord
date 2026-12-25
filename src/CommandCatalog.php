@@ -12,6 +12,7 @@ use Valgorithms\Rigmesh\Protocol\Enum\CapabilityScope;
 final class CommandCatalog
 {
     public const string ROOT_COMMAND = 'rigmesh';
+    public const string AVATAR_ROOT_COMMAND = 'rigmesh-avatar';
 
     /** @var array<string, CapabilityScope> */
     public const array SUBCOMMAND_SCOPES = [
@@ -45,6 +46,23 @@ final class CommandCatalog
         'storage-sync' => CapabilityScope::Control,
     ];
 
+    /** @var array<string, CapabilityScope> */
+    public const array AVATAR_SUBCOMMAND_SCOPES = [
+        'avatar-status' => CapabilityScope::Observe,
+        'avatar-diagnose' => CapabilityScope::Observe,
+        'avatar-chip' => CapabilityScope::Observe,
+        'avatar-move' => CapabilityScope::Control,
+        'avatar-preset' => CapabilityScope::Control,
+        'avatar-stop' => CapabilityScope::Control,
+    ];
+
+    /** @var list<string> */
+    public const array AVATAR_MOVE_MODES = [
+        'once',
+        'toggle',
+        'hold',
+    ];
+
     /** @var list<string> */
     public const array STORAGE_SYNC_TARGETS = [
         'records',
@@ -68,10 +86,16 @@ final class CommandCatalog
     /**
      * Export desired Discord application command payload (chat input type = 1, subcommand option type = 1).
      *
+     * When $includeAvatarOperatorCommands is enabled, Stream Avatar operator subcommands are exported
+     * under a separate top-level `rigmesh-avatar` command to stay within Discord's 25-subcommand limit
+     * per command.
+     *
      * @return list<array<string, mixed>>
      */
-    public static function desiredSchema(bool $includeBsmOperatorCommands = false): array
-    {
+    public static function desiredSchema(
+        bool $includeBsmOperatorCommands = false,
+        bool $includeAvatarOperatorCommands = false,
+    ): array {
         $options = [
                     [
                         'type' => 1,
@@ -303,7 +327,7 @@ final class CommandCatalog
             $options = array_merge($options, self::bsmOperatorOptions());
         }
 
-        return [
+        $commands = [
             [
                 'name' => self::ROOT_COMMAND,
                 'type' => 1,
@@ -314,6 +338,20 @@ final class CommandCatalog
                 'options' => $options,
             ],
         ];
+
+        if ($includeAvatarOperatorCommands) {
+            $commands[] = [
+                'name' => self::AVATAR_ROOT_COMMAND,
+                'type' => 1,
+                'description' => 'Inspect and control local Stream Avatar instances via rigmesh.',
+                'default_member_permissions' => '0',
+                'integration_types' => [0],
+                'contexts' => [0, 1],
+                'options' => self::avatarOperatorOptions(),
+            ];
+        }
+
+        return $commands;
     }
 
     /**
@@ -377,10 +415,78 @@ final class CommandCatalog
         ];
     }
 
+    /**
+     * Opt-in Discord application subcommands for Stream Avatar operator control.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public static function avatarOperatorOptions(): array
+    {
+        return [
+            [
+                'type' => 1,
+                'name' => 'avatar-status',
+                'description' => 'Show sanitized Stream Avatar tracking, outputs, CPU, and memory status.',
+            ],
+            [
+                'type' => 1,
+                'name' => 'avatar-diagnose',
+                'description' => 'Show Stream Avatar diagnostics and recommended fixes.',
+            ],
+            [
+                'type' => 1,
+                'name' => 'avatar-chip',
+                'description' => 'Show Stream Avatar compact hardware/tracking chip summary.',
+            ],
+            [
+                'type' => 1,
+                'name' => 'avatar-move',
+                'description' => 'Run a Stream Avatar movement command matching api.do.',
+                'options' => [
+                    [
+                        'type' => 3,
+                        'name' => 'command',
+                        'description' => 'Movement command text (e.g., "pose t_pose for 3").',
+                        'required' => true,
+                    ],
+                    [
+                        'type' => 3,
+                        'name' => 'mode',
+                        'description' => 'Execution mode (once, toggle, or hold).',
+                        'required' => false,
+                        'choices' => array_map(
+                            static fn (string $mode): array => ['name' => $mode, 'value' => $mode],
+                            self::AVATAR_MOVE_MODES,
+                        ),
+                    ],
+                ],
+            ],
+            [
+                'type' => 1,
+                'name' => 'avatar-preset',
+                'description' => 'Apply a Stream Avatar preset name.',
+                'options' => [
+                    [
+                        'type' => 3,
+                        'name' => 'preset',
+                        'description' => 'Preset name to apply.',
+                        'required' => true,
+                    ],
+                ],
+            ],
+            [
+                'type' => 1,
+                'name' => 'avatar-stop',
+                'description' => 'Immediately stop all active Stream Avatar commands.',
+            ],
+        ];
+    }
+
     public static function scopeForSubcommand(string $subcommand): ?CapabilityScope
     {
         return self::SUBCOMMAND_SCOPES[$subcommand]
             ?? self::BSM_SUBCOMMAND_SCOPES[$subcommand]
+            ?? self::AVATAR_SUBCOMMAND_SCOPES[$subcommand]
             ?? null;
     }
 
