@@ -35,7 +35,7 @@ final class DiscordPhpAdapter implements MessagePublisherInterface
             'intents' => Intents::getDefaultIntents(),
         ]);
 
-        $discord->listenCommand(CommandCatalog::ROOT_COMMAND, function (Interaction $interaction): void {
+        $handler = function (Interaction $interaction): void {
             $userId = (string) ($interaction->member?->user?->id ?? $interaction->user?->id ?? '');
             $extracted = self::extractSubcommandAndParams($interaction->data->options ?? []);
             $subcommand = $extracted['subcommand'];
@@ -50,7 +50,10 @@ final class DiscordPhpAdapter implements MessagePublisherInterface
                     $interaction->respondWithMessage("```json\n{$json}\n```", ephemeral: true);
                 }
             );
-        });
+        };
+
+        $discord->listenCommand(CommandCatalog::ROOT_COMMAND, $handler);
+        $discord->listenCommand(CommandCatalog::AVATAR_ROOT_COMMAND, $handler);
 
         $this->discord = $discord;
 
