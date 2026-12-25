@@ -22,7 +22,7 @@ final class BsmOperatorCommandsTest extends TestCase
     {
         $defaultSchema = CommandCatalog::desiredSchema();
         $defaultNames = array_column($defaultSchema[0]['options'], 'name');
-        self::assertCount(20, $defaultNames);
+        self::assertCount(21, $defaultNames);
         self::assertNotContains('bsm-status', $defaultNames);
         self::assertNotContains('bsm-wake', $defaultNames);
         self::assertNotContains('bsm-placement', $defaultNames);
@@ -30,7 +30,7 @@ final class BsmOperatorCommandsTest extends TestCase
 
         $fullSchema = CommandCatalog::desiredSchema(true);
         $fullNames = array_column($fullSchema[0]['options'], 'name');
-        self::assertCount(24, $fullNames);
+        self::assertCount(25, $fullNames);
         self::assertSame(
             ['bsm-status', 'bsm-wake', 'bsm-placement', 'storage-sync'],
             array_slice($fullNames, -4),

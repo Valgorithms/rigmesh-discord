@@ -36,6 +36,7 @@ final class CommandCatalog
         'audio-mute' => CapabilityScope::AudioControl,
         'audio-scene' => CapabilityScope::AudioControl,
         'audio-panic-mute' => CapabilityScope::AudioControl,
+        'net-status' => CapabilityScope::NetObserve,
     ];
 
     /** @var array<string, CapabilityScope> */
@@ -320,6 +321,11 @@ final class CommandCatalog
                         'type' => 1,
                         'name' => 'audio-panic-mute',
                         'description' => 'Immediately mute all Rigmesh audio strips, buses, and master output.',
+                    ],
+                    [
+                        'type' => 1,
+                        'name' => 'net-status',
+                        'description' => 'Show sanitized Rigmesh network tunnels, exit-proxy capabilities, and failover state.',
                     ],
         ];
 
