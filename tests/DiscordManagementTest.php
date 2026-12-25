@@ -106,6 +106,7 @@ final class DiscordManagementTest extends TestCase
             'audio-mute',
             'audio-scene',
             'audio-panic-mute',
+            'net-status',
         ], $names);
         self::assertSame(CapabilityScope::Observe, CommandCatalog::scopeForSubcommand('policy'));
         self::assertSame(CapabilityScope::Observe, CommandCatalog::scopeForSubcommand('pool'));
@@ -378,7 +379,7 @@ final class DiscordManagementTest extends TestCase
         $avatarSchema = CommandCatalog::desiredSchema(false, true);
         self::assertCount(2, $avatarSchema);
         self::assertSame(CommandCatalog::ROOT_COMMAND, $avatarSchema[0]['name']);
-        self::assertCount(20, $avatarSchema[0]['options']);
+        self::assertCount(21, $avatarSchema[0]['options']);
         self::assertSame(CommandCatalog::AVATAR_ROOT_COMMAND, $avatarSchema[1]['name']);
         $avatarNames = array_column($avatarSchema[1]['options'], 'name');
         self::assertSame([
