@@ -31,6 +31,10 @@ final class CommandCatalog
         'stream-control' => CapabilityScope::Control,
         'input-lease' => CapabilityScope::Control,
         'panic-kill' => CapabilityScope::Lifecycle,
+        'audio-status' => CapabilityScope::AudioObserve,
+        'audio-mute' => CapabilityScope::AudioControl,
+        'audio-scene' => CapabilityScope::AudioControl,
+        'audio-panic-mute' => CapabilityScope::AudioControl,
     ];
 
     /** @var array<string, CapabilityScope> */
@@ -250,6 +254,48 @@ final class CommandCatalog
                         'type' => 1,
                         'name' => 'panic-kill',
                         'description' => 'Emergency stop: release all HID inputs, close streams, and kick all guests.',
+                    ],
+                    [
+                        'type' => 1,
+                        'name' => 'audio-status',
+                        'description' => 'Show Rigmesh audio mixer state, active scene, devices, and master mute status.',
+                    ],
+                    [
+                        'type' => 1,
+                        'name' => 'audio-mute',
+                        'description' => 'Mute or unmute a Rigmesh audio input strip or output bus.',
+                        'options' => [
+                            [
+                                'type' => 3,
+                                'name' => 'channel_id',
+                                'description' => 'Target audio input strip or output bus ID.',
+                                'required' => true,
+                            ],
+                            [
+                                'type' => 5,
+                                'name' => 'muted',
+                                'description' => 'Whether the channel should be muted.',
+                                'required' => true,
+                            ],
+                        ],
+                    ],
+                    [
+                        'type' => 1,
+                        'name' => 'audio-scene',
+                        'description' => 'Apply a saved Rigmesh audio mixer scene preset.',
+                        'options' => [
+                            [
+                                'type' => 3,
+                                'name' => 'scene',
+                                'description' => 'Saved audio mixer scene preset name.',
+                                'required' => true,
+                            ],
+                        ],
+                    ],
+                    [
+                        'type' => 1,
+                        'name' => 'audio-panic-mute',
+                        'description' => 'Immediately mute all Rigmesh audio strips, buses, and master output.',
                     ],
         ];
 
