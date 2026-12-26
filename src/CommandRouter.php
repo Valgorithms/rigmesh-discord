@@ -16,6 +16,7 @@ use function React\Promise\resolve;
 final class CommandRouter
 {
     public const string REGION_ID_PATTERN = '/^[A-Za-z0-9._-]{1,64}$/D';
+    public const string PEER_ID_PATTERN = '/^[A-Za-z0-9._-]{1,64}$/D';
     public const string SAVESTREAM_MARKER_FILE = 'save_complete.txt';
     public const string SAVESTREAM_SAFETY_NOTE = 'savestream sync requires save_complete.txt completion marker before push or pull.';
 
@@ -104,6 +105,35 @@ final class CommandRouter
     }
 
     /**
+     * Opt-in registration helper for Folding@home fleet operator commands.
+     * Any omitted/null handler leaves its subcommand disabled.
+     *
+     * @param (callable(ControlAction): PromiseInterface<array<string, mixed>>)|null $statusHandler
+     * @param (callable(ControlAction): PromiseInterface<array<string, mixed>>)|null $pauseHandler
+     * @param (callable(ControlAction): PromiseInterface<array<string, mixed>>)|null $resumeHandler
+     * @param (callable(ControlAction): PromiseInterface<array<string, mixed>>)|null $alertsHandler
+     */
+    public function registerFahBridge(
+        ?callable $statusHandler = null,
+        ?callable $pauseHandler = null,
+        ?callable $resumeHandler = null,
+        ?callable $alertsHandler = null,
+    ): void {
+        if ($statusHandler !== null) {
+            $this->registerHandler('node.fah-status', $statusHandler);
+        }
+        if ($pauseHandler !== null) {
+            $this->registerHandler('node.fah-pause', $pauseHandler);
+        }
+        if ($resumeHandler !== null) {
+            $this->registerHandler('node.fah-resume', $resumeHandler);
+        }
+        if ($alertsHandler !== null) {
+            $this->registerHandler('node.fah-alerts', $alertsHandler);
+        }
+    }
+
+    /**
      * @param array<string, mixed> $params
      * @return PromiseInterface<array<string, mixed>>
      */
@@ -134,6 +164,7 @@ final class CommandRouter
 
         $isBsmCommand = array_key_exists($subcommand, CommandCatalog::BSM_SUBCOMMAND_SCOPES);
         $isAvatarCommand = array_key_exists($subcommand, CommandCatalog::AVATAR_SUBCOMMAND_SCOPES);
+        $isFahCommand = array_key_exists($subcommand, CommandCatalog::FAH_SUBCOMMAND_SCOPES);
         $effectiveParams = $params;
         if ($isBsmCommand) {
             $validation = self::validateBsmParams($subcommand, $params);
@@ -147,6 +178,16 @@ final class CommandRouter
             $effectiveParams = $validation['params'];
         } elseif ($isAvatarCommand) {
             $validation = self::validateAvatarParams($subcommand, $params);
+            if ($validation['error'] !== null) {
+                return resolve([
+                    'ok' => false,
+                    'action' => $actionName,
+                    'error' => $validation['error'],
+                ]);
+            }
+            $effectiveParams = $validation['params'];
+        } elseif ($isFahCommand) {
+            $validation = self::validateFahParams($subcommand, $params);
             if ($validation['error'] !== null) {
                 return resolve([
                     'ok' => false,
@@ -254,6 +295,76 @@ final class CommandRouter
         }
 
         return ['params' => ['preset' => $preset], 'error' => null];
+    }
+
+    /**
+     * Strictly validate and normalize params for opt-in Folding@home operator subcommands.
+     *
+     * @param array<string, mixed> $params
+     * @return array{params: array<string, mixed>, error: ?string}
+     */
+    private static function validateFahParams(string $subcommand, array $params): array
+    {
+        $allowedKeys = match ($subcommand) {
+            'fah-status', 'fah-alerts' => ['peer_id'],
+            'fah-pause', 'fah-resume' => ['peer_id', 'group'],
+            default => null,
+        };
+
+        if ($allowedKeys === null) {
+            return ['params' => [], 'error' => "Unsupported FAH command: {$subcommand}"];
+        }
+
+        foreach (array_keys($params) as $key) {
+            if (!in_array($key, $allowedKeys, true)) {
+                return [
+                    'params' => [],
+                    'error' => sprintf("Unexpected parameter '%s' for '%s'.", (string) $key, $subcommand),
+                ];
+            }
+        }
+
+        $validated = [];
+
+        if (array_key_exists('peer_id', $params)) {
+            $peerId = $params['peer_id'];
+            if (
+                !is_string($peerId)
+                || preg_match(self::PEER_ID_PATTERN, $peerId) !== 1
+                || $peerId === '.'
+                || $peerId === '..'
+                || str_contains($peerId, '..')
+                || filter_var($peerId, FILTER_VALIDATE_IP) !== false
+            ) {
+                return [
+                    'params' => [],
+                    'error' => 'Invalid peer_id: must match ^[A-Za-z0-9._-]{1,64}$ without traversal or IP literals.',
+                ];
+            }
+            $validated['peer_id'] = $peerId;
+        }
+
+        if (array_key_exists('group', $params)) {
+            $group = $params['group'];
+            if (
+                !is_string($group)
+                || trim($group) === ''
+                || strlen($group) > 64
+                || $group === '.'
+                || str_contains($group, '..')
+                || str_contains($group, '/')
+                || str_contains($group, '\\')
+                || preg_match('/[\x00-\x1F\x7F]/', $group) === 1
+            ) {
+                return [
+                    'params' => [],
+                    'error' => 'Invalid group: must be a non-empty string up to 64 bytes without traversal or control characters.',
+                ];
+            }
+            $validated['group'] = $group;
+        }
+
+        return ['params' => $validated, 'error' => null];
     }
 
     /**

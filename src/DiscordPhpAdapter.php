@@ -54,6 +54,7 @@ final class DiscordPhpAdapter implements MessagePublisherInterface
 
         $discord->listenCommand(CommandCatalog::ROOT_COMMAND, $handler);
         $discord->listenCommand(CommandCatalog::AVATAR_ROOT_COMMAND, $handler);
+        $discord->listenCommand(CommandCatalog::FAH_ROOT_COMMAND, $handler);
 
         $this->discord = $discord;
 

@@ -13,6 +13,7 @@ final class CommandCatalog
 {
     public const string ROOT_COMMAND = 'rigmesh';
     public const string AVATAR_ROOT_COMMAND = 'rigmesh-avatar';
+    public const string FAH_ROOT_COMMAND = 'rigmesh-fah';
 
     /** @var array<string, CapabilityScope> */
     public const array SUBCOMMAND_SCOPES = [
@@ -57,6 +58,14 @@ final class CommandCatalog
         'avatar-stop' => CapabilityScope::Control,
     ];
 
+    /** @var array<string, CapabilityScope> */
+    public const array FAH_SUBCOMMAND_SCOPES = [
+        'fah-status' => CapabilityScope::Observe,
+        'fah-pause' => CapabilityScope::Control,
+        'fah-resume' => CapabilityScope::Control,
+        'fah-alerts' => CapabilityScope::Observe,
+    ];
+
     /** @var list<string> */
     public const array AVATAR_MOVE_MODES = [
         'once',
@@ -91,11 +100,15 @@ final class CommandCatalog
      * under a separate top-level `rigmesh-avatar` command to stay within Discord's 25-subcommand limit
      * per command.
      *
+     * When $includeFahOperatorCommands is enabled, Folding@home fleet operator subcommands are exported
+     * under a separate top-level `rigmesh-fah` command to stay within Discord's 25-subcommand limit.
+     *
      * @return list<array<string, mixed>>
      */
     public static function desiredSchema(
         bool $includeBsmOperatorCommands = false,
         bool $includeAvatarOperatorCommands = false,
+        bool $includeFahOperatorCommands = false,
     ): array {
         $options = [
                     [
@@ -357,6 +370,18 @@ final class CommandCatalog
             ];
         }
 
+        if ($includeFahOperatorCommands) {
+            $commands[] = [
+                'name' => self::FAH_ROOT_COMMAND,
+                'type' => 1,
+                'description' => 'Inspect and control Folding@home (fah-client-bastet) across the rigmesh fleet.',
+                'default_member_permissions' => '0',
+                'integration_types' => [0],
+                'contexts' => [0, 1],
+                'options' => self::fahOperatorOptions(),
+            ];
+        }
+
         return $commands;
     }
 
@@ -488,11 +513,87 @@ final class CommandCatalog
         ];
     }
 
+    /**
+     * Opt-in Discord application subcommands for Folding@home fleet operator control.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public static function fahOperatorOptions(): array
+    {
+        return [
+            [
+                'type' => 1,
+                'name' => 'fah-status',
+                'description' => 'Show sanitized Folding@home PPD, work units, and folding state.',
+                'options' => [
+                    [
+                        'type' => 3,
+                        'name' => 'peer_id',
+                        'description' => 'Optional validated mesh peer ID (defaults to local node).',
+                        'required' => false,
+                    ],
+                ],
+            ],
+            [
+                'type' => 1,
+                'name' => 'fah-pause',
+                'description' => 'Pause Folding@home on the local node or a validated mesh peer.',
+                'options' => [
+                    [
+                        'type' => 3,
+                        'name' => 'peer_id',
+                        'description' => 'Optional validated mesh peer ID (defaults to local node).',
+                        'required' => false,
+                    ],
+                    [
+                        'type' => 3,
+                        'name' => 'group',
+                        'description' => 'Optional Folding@home resource group name.',
+                        'required' => false,
+                    ],
+                ],
+            ],
+            [
+                'type' => 1,
+                'name' => 'fah-resume',
+                'description' => 'Resume Folding@home on the local node or a validated mesh peer.',
+                'options' => [
+                    [
+                        'type' => 3,
+                        'name' => 'peer_id',
+                        'description' => 'Optional validated mesh peer ID (defaults to local node).',
+                        'required' => false,
+                    ],
+                    [
+                        'type' => 3,
+                        'name' => 'group',
+                        'description' => 'Optional Folding@home resource group name.',
+                        'required' => false,
+                    ],
+                ],
+            ],
+            [
+                'type' => 1,
+                'name' => 'fah-alerts',
+                'description' => 'Show recent sanitized Folding@home thermal and stall alerts.',
+                'options' => [
+                    [
+                        'type' => 3,
+                        'name' => 'peer_id',
+                        'description' => 'Optional validated mesh peer ID (defaults to local node).',
+                        'required' => false,
+                    ],
+                ],
+            ],
+        ];
+    }
+
     public static function scopeForSubcommand(string $subcommand): ?CapabilityScope
     {
         return self::SUBCOMMAND_SCOPES[$subcommand]
             ?? self::BSM_SUBCOMMAND_SCOPES[$subcommand]
             ?? self::AVATAR_SUBCOMMAND_SCOPES[$subcommand]
+            ?? self::FAH_SUBCOMMAND_SCOPES[$subcommand]
             ?? null;
     }
 
